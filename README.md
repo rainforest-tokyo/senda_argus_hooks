@@ -185,6 +185,93 @@ Create a Runtime from an existing host Agent directory:
 
 See [DEPLOYMENT.md](./DEPLOYMENT.md) for deployment and operational details.
 
+### Save Claude Code model API logs locally
+
+Claude Code can save Anthropic Messages API request and response bodies to disk using its built-in telemetry settings. The following setup was verified with Claude Code 2.1.336 on macOS and uses local files without an Argus server.
+
+1. Create a private log directory.
+
+   ```bash
+   mkdir -p -m 700 "$HOME/tmp/ai/claude-api"
+   ```
+
+2. Merge these entries into the `env` object in `~/.claude/settings.json`. Replace `/Users/your-name` with the absolute path to your home directory.
+
+   ```json
+   {
+     "env": {
+       "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
+       "OTEL_LOGS_EXPORTER": "none",
+       "OTEL_METRICS_EXPORTER": "none",
+       "OTEL_TRACES_EXPORTER": "none",
+       "OTEL_LOG_RAW_API_BODIES": "file:/Users/your-name/tmp/ai/claude-api"
+     }
+   }
+   ```
+
+3. Start `claude` and send a message. A model request produces a `*.request.json` file. A successful response produces a `*.response.json` file and an `index.jsonl` entry linking the pair.
+
+The API bodies can contain conversation history and tool results. Keep the directory private. To turn off file capture, remove `OTEL_LOG_RAW_API_BODIES` from the user settings and restart Claude Code. If you changed the other telemetry settings solely for this setup, restore their previous values.
+
+See [Claude Code’s API body logging documentation](https://code.claude.com/docs/en/monitoring-usage#api-request-body-event).
+
+### Save Claude Desktop Code logs locally
+
+Apply the same [Claude Code logging settings](#save-claude-code-model-api-logs-locally) in `~/.claude/settings.json`. In Claude Desktop, open **Code → Local**, start a new session, and send a message. The API request and response bodies are written to the directory in `OTEL_LOG_RAW_API_BODIES`, which is `~/tmp/ai/claude-api` in the example. Use the same removal steps to disable logging. [Claude Desktop local session settings](https://code.claude.com/docs/en/desktop#set-environment-variables-for-local-sessions)
+
+### Capture Codex CLI model API bodies with Senda-Argus
+
+1. Sign in to Codex using ChatGPT. The launcher uses `codex` from your `PATH` or the CLI bundled with the macOS Codex app in `/Applications` or `~/Applications`.
+2. From the repository root, start a capture session.
+
+   ```bash
+   PYTHONPATH="$PWD/python/src" python3 -m senda_argus_hooks.cli.main codex-capture
+   ```
+
+3. In the interactive Codex session, send a message such as `Reply with OK`. The launcher saves the model API traffic in `~/tmp/ai/codex-api`.
+4. Exit that Codex session to stop capture. Capture is scoped to the launched session.
+
+To keep a capture in a separate directory, pass `--log-dir`. An existing directory must be private and owned by your user.
+
+```bash
+PYTHONPATH="$PWD/python/src" python3 -m senda_argus_hooks.cli.main codex-capture \
+  --log-dir "$HOME/tmp/ai/codex-api-test"
+```
+
+| File | Contents |
+|---|---|
+| `*.request.json` | Model API request body |
+| `*.response.sse` or `*.response.json` | Streaming response or JSON response body |
+| `index.jsonl` | One Senda-Argus event per captured attempt, with filenames, HTTP status, and any error type |
+
+Count attempts from `index.jsonl`. A successful call usually saves two body files. Tool calls can lead to additional model requests, and retries each get their own index entry. A connection failure can leave one request file and an index entry with `http_status` set to `null`. Inspect the latest entries to distinguish these cases.
+
+```bash
+wc -l "$HOME/tmp/ai/codex-api/index.jsonl"
+tail -n 3 "$HOME/tmp/ai/codex-api/index.jsonl"
+```
+
+If the index reports `SSLCertVerificationError`, check any `SSL_CERT_FILE` or `SSL_CERT_DIR` overrides and relaunch. On macOS, the launcher uses `/etc/ssl/cert.pem` when Python has no configured CA bundle or directory.
+
+The body files can include conversation history and tool outputs. Keep the capture directory private. The local gateway forwards the ChatGPT credential on the model connection and stores the API bodies without the HTTP authentication headers. [Codex gateway sign-in documentation](https://learn.chatgpt.com/docs/enterprise/connect-to-a-gateway#enable-chatgpt-sign-in)
+
+### Capture Codex Desktop model API bodies with Senda-Argus
+
+Local Codex sessions that select **Senda-Argus Desktop** send model requests through the gateway at `127.0.0.1:8765`. It saves the request body, forwards the request to `https://chatgpt.com/backend-api/codex`, and records the response body as it streams back to Codex.
+
+1. From the repository root, start the standalone gateway and keep the terminal open.
+
+   ```bash
+   PYTHONPATH="$PWD/python/src" python3 -m senda_argus_hooks.cli.main codex-capture --serve-only
+   ```
+
+2. Add the TOML block printed by the gateway to `~/.codex/config.toml`. If you previously added the `model_providers.senda-argus-desktop` tables, replace them with the printed block. It uses a temporary local credential file, so the app can connect when launched from the Dock.
+3. Restart the Codex app and sign in using ChatGPT. In **Settings → Model Providers** (also labeled **Model Providers & Gateways**), open **Senda-Argus Desktop** and choose **Switch provider** if available. If the menu is missing, set `model_provider = "senda-argus-desktop"` at the top level of `~/.codex/config.toml`, before the table headers, and restart the app. This file is shared with the CLI.
+4. Start a new local chat and send a message. The gateway appends the model request and response bodies and `index.jsonl` to the same `~/tmp/ai/codex-api` directory used by the CLI.
+5. To stop capture, switch back to your usual provider in the app or restore the previous `model_provider` setting. Then press **Ctrl+C** in the gateway terminal. The saved logs remain available.
+
+The gateway listens on `127.0.0.1:8765` by default. If the port is in use, pass `--port` with an available port and use the new TOML block. [Codex Desktop gateway configuration](https://learn.chatgpt.com/docs/enterprise/connect-to-a-gateway#configure-the-macos-app)
+
 ## Privacy and security defaults
 
 Production deployments should keep raw content capture disabled unless explicitly required.

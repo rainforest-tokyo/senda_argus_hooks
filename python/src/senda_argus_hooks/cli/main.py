@@ -500,6 +500,16 @@ def cmd_hook(args) -> int:
     return hook_main(args.product, args.phase, args.config)
 
 
+def cmd_codex_capture(args) -> int:
+    from senda_argus_hooks.integrations.codex_api import DEFAULT_GATEWAY_PORT, launch, serve
+
+    if args.serve_only:
+        return serve(args.log_dir, args.port if args.port is not None else DEFAULT_GATEWAY_PORT)
+    if args.port is not None:
+        raise ValueError("--port requires --serve-only")
+    return launch(args.log_dir)
+
+
 def cmd_hooks_install(args) -> int:
     """コーディングエージェントの hook の設定を書き込む。"""
     from senda_argus_hooks.cli.agent_hooks_install import (
@@ -647,6 +657,21 @@ def build_parser() -> argparse.ArgumentParser:
         "--config", help="Managed config file; when set, only this file is read"
     )
     hook_p.set_defaults(func=cmd_hook)
+
+    codex_capture_p = sub.add_parser(
+        "codex-capture", help="Capture Codex model API bodies locally"
+    )
+    codex_capture_p.add_argument(
+        "--log-dir", type=Path, default=Path.home() / "tmp" / "ai" / "codex-api",
+        help="Private directory for request and response bodies and index.jsonl",
+    )
+    codex_capture_p.add_argument(
+        "--serve-only", action="store_true", help="Start the gateway without launching Codex CLI"
+    )
+    codex_capture_p.add_argument(
+        "--port", type=int, help="Standalone gateway port (default 8765, or 0 for an available port)"
+    )
+    codex_capture_p.set_defaults(func=cmd_codex_capture)
 
     hooks_install_p = sub.add_parser(
         "hooks-install", help="Write coding agent hook settings"
